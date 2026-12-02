@@ -9,11 +9,36 @@ All notable changes to this project are documented here. Format follows [Keep a 
 Agents can discover local MCP configurations without receiving the credentials,
 commands or instructions stored in them. Scans also stop honoring suppression
 directives from the content being inspected, while preserving explicit options
-chosen by the caller.
+chosen by the caller. A scan that cannot evaluate everything now says so and
+returns what it found, and the embedded engine is Aguara v0.30.0.
 
-**Upgrade note:** `discover_mcp` now returns a redacted inventory, not server
-definitions. Callers that forwarded its output to `check_mcp_config` must supply
-the original configuration JSON instead. An inventory is not a security verdict.
+**Upgrade notes:**
+
+- `discover_mcp` now returns a redacted inventory, not server definitions.
+  Callers that forwarded its output to `check_mcp_config` must supply the
+  original configuration JSON instead. An inventory is not a security verdict.
+- A scan that cannot evaluate everything (an analyzer input budget exceeded,
+  or the 30-second limit reached) is an error result with `complete: false`,
+  the failed operations and the findings from the part that was evaluated.
+  Before, it was the error text "scan failed" with no findings. Treat it as a
+  failed check, never as a pass.
+- A rule ID in `disabled_rules` that is not in the catalog fails the call with
+  an error that lists it. Before, it was ignored and the scan ran. IDs are
+  case-insensitive.
+- `content-aware` and `minimal` return `flag` for HIGH and CRITICAL findings.
+  Before, they returned `clean` for every finding, CRITICAL ones included.
+- The same content can get different findings: base64 or other encoded text
+  is matched with the rules of its file and can add findings such as a
+  CRITICAL `PROMPT_INJECTION_001`; fenced commands in skills (including
+  content scanned with the default `skill.md` filename) and agent instruction
+  files keep their severity, so a fenced `curl ... | bash` is CRITICAL
+  instead of HIGH; TypeScript files get the JavaScript risk checks; and
+  several rules matching one line are reported as one finding with the others
+  in `also_matched`, so the reported rule ID can change (for example
+  `EXTDL_013` with `SUPPLY_003` in `also_matched`). Clients that look for a
+  rule ID should also read `also_matched`.
+- `copilot-instructions.md` is an instruction file only under `.github/`.
+  Pass the path (`.github/copilot-instructions.md`) as `filename`.
 
 ### Security
 
@@ -27,15 +52,61 @@ the original configuration JSON instead. An inventory is not a security verdict.
   change: callers must supply original configuration JSON for inspection.
 - Submitted content cannot suppress its own findings through inline Aguara ignore
   directives. Explicit caller-owned rule disables remain supported.
+- An incomplete scan is never reported as a pass. When an analyzer exceeds its
+  input budget or the scan reaches its time limit, `scan_content` and
+  `check_mcp_config` return an error result whose summary starts with "Scan
+  incomplete, not a pass", whose verdict is never `clean`, and which keeps the
+  findings of the analyzers that completed. Before, padding content past one
+  analyzer's budget discarded every finding.
+- The `content-aware` and `minimal` profiles no longer return `clean` while a
+  HIGH or CRITICAL finding remains; they return `flag`.
+
+### Added
+
+- Scan results carry `complete`, `errors` (each with `path`, `stage`,
+  `analyzer` and `reason`), `failed_operations`, `skipped` and `suppressed`
+  (matches merged into another finding, below `min_severity`, disabled or
+  exempted for `tool_name`). Findings list the rules merged into them on the
+  same line in `also_matched`, with rule ID, severity and category only. The
+  fields are additive; existing fields keep their names and values.
+- `discover_mcp` reports per server the transport (`stdio`, `sse`, `http`,
+  `streamable-http`, `remote` or `other`), whether a URL is set and the header
+  count, per configuration a `warning_count` for entries that were not in the
+  expected shape, and the configurations that exist but could not be read
+  under `unreadable`, with a `reason`. A settings file with comments is listed
+  with one warning instead of being left out. Server names, URLs, header names
+  and values, and warning texts stay withheld.
+- `scan_content` keeps the path of agent instruction files that Aguara
+  v0.30.0 recognizes by directory, such as `.github/copilot-instructions.md`,
+  `.github/instructions/*.instructions.md`, `.github/prompts/*.prompt.md`,
+  `.cursor/rules/*.md`, `.claude/commands/*.md` and `.kiro/steering/*.md`, and
+  the instruction files `.rules`, `.roorules`, `.roorules-<mode>` and
+  `.goosehints`. Other files in those directories still lose their directory.
+- `explain_rule` returns the CWE identifiers of rules that have them in `cwe`
+  (for example CWE-798 for hard-coded credentials).
 
 ### Changed
 
-- Aguara core v0.27.0 -> v0.29.0. The server embeds the tagged Aguara v0.29.0
-  release, which includes the capability grant/drop corrections and the
-  restored `SC-EX-007` detection of direct Python cron writes. The catalog grows
-  from 250 to 259 detections (191 pattern rules and 68 analyzer-emitted);
-  catalog availability does not imply activation in single-content scans.
-  `stats.rules_loaded` counts compiled pattern rules and now reports 191.
+- Aguara core v0.27.0 -> v0.30.0. The server embeds the tagged Aguara v0.30.0
+  release. Through v0.29.0 it gains the capability grant/drop corrections and
+  the restored `SC-EX-007` detection of direct Python cron writes; v0.30.0
+  adds partial results for incomplete scans, matching of decoded content with
+  the rules of its file, full severity for fenced commands in skills and
+  instruction files, JavaScript risk checks on TypeScript, instruction files
+  recognized by directory, more precise pattern scoping, deterministic finding
+  order and redaction of discovered client configurations. The catalog grows
+  from 250 to 259 detections (191 pattern rules and 68 analyzer-emitted), with
+  CWE mappings on a first set of rules; catalog availability does not imply
+  activation in single-content scans. `stats.rules_loaded` counts compiled
+  pattern rules and now reports 191.
+- Unknown rule IDs in `disabled_rules` fail the call with an error that lists
+  each one and its problem kind (at most 20, with a count of the rest), so a
+  mistyped ID can no longer leave a rule enabled without notice.
+- The `scan_profile` descriptions say what each profile does to the verdict.
+  False-positive reduction for known tools comes from `tool_name`, not from
+  the profile.
+- `list_rules` and `explain_rule` report a rule catalog that fails to load as
+  an error instead of an empty list or "not found".
 - Findings can carry the analyzer values `script-risk`, `skill-policy`,
   `mcp-capability` and `kube-policy` and the category `container-security`.
   `SC-EX-007` and `MCP_009` keep their IDs and severities but are now reported
@@ -49,11 +120,12 @@ the original configuration JSON instead. An inventory is not a security verdict.
 - `list_rules` and `explain_rule` cover the skill-policy, skill-chain,
   script-risk, mcp-capability and kube-policy analyzers, and the `explain_rule`
   description names them.
-- The threat-intel snapshot refreshed in Aguara v0.29.0 is not linked into the
-  MCP binary; repository-wide dependency checks remain in the Aguara CLI.
-- Source builds require Go 1.26 or later, the same minimum as Aguara v0.29.0. CI
+- The threat-intel snapshot refreshed in Aguara v0.29.0 and v0.30.0 is not
+  linked into the MCP binary; repository-wide dependency checks remain in the
+  Aguara CLI.
+- Source builds require Go 1.26 or later, the same minimum as Aguara v0.30.0. CI
   and release workflows read the requirement from `go.mod`; the Docker builder
-  uses the pinned golang 1.27.4 image that Aguara v0.29.0 builds with. The
+  uses the pinned golang 1.27.4 image that Aguara v0.30.0 builds with. The
   runtime base image is unchanged.
 
 ### Fixed

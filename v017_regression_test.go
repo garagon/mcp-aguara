@@ -16,11 +16,16 @@ import (
 // MCP relies on.
 
 func TestV017_ListRules_ReturnsFullCatalog(t *testing.T) {
-	// The expected count tracks the aligned core version; update it on
-	// every core bump (v0.29.0: 191 YAML + 68 analyzer-emitted).
+	// The expected count comes from the engine's catalog identity rather
+	// than a constant; TestV030_CatalogCountsComeFromEngine keeps the
+	// counts the README states in step with it on every core bump.
+	catalog, err := aguara.CatalogIdentity()
+	if err != nil {
+		t.Fatalf("aguara.CatalogIdentity() failed: %v", err)
+	}
 	rules := aguara.ListRules()
-	if got, want := len(rules), 259; got != want {
-		t.Errorf("aguara.ListRules() = %d rules, want %d (191 YAML + 68 analyzer-emitted)", got, want)
+	if got := len(rules); got == 0 || got != catalog.Detections {
+		t.Errorf("aguara.ListRules() = %d rules, want the %d detections the catalog reports", got, catalog.Detections)
 	}
 }
 
