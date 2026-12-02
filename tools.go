@@ -61,8 +61,11 @@ func scanContentTool() *mcp.Tool {
 			"READMEs, tool definitions, MCP server descriptions, prompts, package manifest content " +
 			"(package.json), GitHub Actions workflow YAML when filename contains " +
 			"`.github/workflows/`, Claude Code settings when filename is `.claude/settings.json` " +
-			"or `.claude/settings.local.json`, agent instruction files (`.cursorrules`, " +
-			"`.windsurfrules`, `.clinerules`, `AGENTS.md`, `copilot-instructions.md`), npm " +
+			"or `.claude/settings.local.json`, agent instruction files (`AGENTS.md`, `CLAUDE.md`, " +
+			"`GEMINI.md`, `.cursorrules`, `.windsurfrules`, `.clinerules`, `.rules`, `.goosehints`, " +
+			"Cursor `.mdc` rules, and files in instruction directories such as " +
+			"`.github/copilot-instructions.md`, `.github/instructions/`, `.cursor/rules/` or " +
+			"`.claude/commands/`; pass the path so the directory is kept), npm " +
 			"install-trust policy when filename is `.npmrc` or `package.json`, and pnpm " +
 			"policy when filename is `pnpm-workspace.yaml`. Detects prompt injection (pattern + " +
 			"NLP), credential leaks, data exfiltration, command execution, supply-chain patterns, " +
@@ -79,8 +82,12 @@ func scanContentTool() *mcp.Tool {
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
-				"content":        prop("string", "The text content to scan (e.g., skill description, README, tool definition)"),
-				"filename":       prop("string", "Filename hint for the content (affects rule matching). Default: skill.md"),
+				"content": prop("string", "The text content to scan (e.g., skill description, README, tool definition)"),
+				"filename": prop("string", "File name or path of the content; it selects the analyzers and rules. "+
+					"Default: skill.md, scanned as a skill definition (fenced commands keep their full severity). "+
+					"Directories are dropped except recognized locations: `.github/workflows/`, "+
+					"`.claude/settings.json`, and agent instruction locations such as "+
+					"`.github/copilot-instructions.md`, `.cursor/rules/` or `.claude/commands/`"),
 				"tool_name":      prop("string", "Tool that generated the content (e.g., Bash, Edit, WebFetch). Enables context-aware false-positive reduction"),
 				"scan_profile":   prop("string", scanProfileDesc),
 				"min_severity":   prop("string", minSeverityDesc),
@@ -797,6 +804,10 @@ var claudeSettingsBasenames = map[string]bool{
 //   - `.cursorrules` / `.windsurfrules` / `.clinerules`: agent
 //     instruction files aguara v0.24 routes through the prompt-injection
 //     analyzer with high-trust weighting.
+//   - `.rules` (Zed), `.roorules` (Roo Code) and `.goosehints` (Goose):
+//     instruction files aguara v0.30 adds. Instruction files are scanned
+//     with the Markdown rules and their fenced commands keep full
+//     severity. `.roorules-<mode>` is handled in sanitizeBasename.
 //   - `.npmrc`: project npm config the npm-policy analyzer (aguara
 //     v0.25) reads for install-trust weakenings such as
 //     `dangerously-allow-all-scripts`.
@@ -804,8 +815,15 @@ var preservedDotfiles = map[string]bool{
 	".cursorrules":   true,
 	".windsurfrules": true,
 	".clinerules":    true,
+	".rules":         true,
+	".roorules":      true,
+	".goosehints":    true,
 	".npmrc":         true,
 }
+
+// rooModeRulesPrefix is Roo Code's mode-specific rules file,
+// `.roorules-<mode>`, which aguara v0.30 matches by prefix.
+const rooModeRulesPrefix = ".roorules-"
 
 // sanitizeFilename strips path components, restricts to safe characters, and caps length.
 // Exceptions, each scoped to what an aguara analyzer keys on:
@@ -814,12 +832,19 @@ var preservedDotfiles = map[string]bool{
 //   - a path ending in `.claude/settings.json` or
 //     `.claude/settings.local.json` at a segment boundary: the canonical
 //     suffix is preserved so the agent-policy analyzer can match.
+//   - a path to an agent instruction file that aguara recognizes by its
+//     directory (`.github/copilot-instructions.md`, `.cursor/rules/*.md`,
+//     `.claude/commands/*.md`, ...): the path from the tool directory is
+//     preserved so the file is scanned as an instruction file (see
+//     instructionLocation). Other files in those directories keep the
+//     default basename strip.
 //
 // Windows separators are normalized first so paths like
 // `C:\repo\.github\workflows\ci.yml` and relative paths like
 // `repo/.claude/settings.json` reach the analyzer with the segment intact.
 // Anything after a preserved segment that contains a further path separator
-// (traversal or nested subdirs) falls back to the default basename strip.
+// (traversal or nested subdirs) falls back to the default basename strip;
+// an instruction location also falls back on a `.` or `..` segment.
 func sanitizeFilename(name string) string {
 	normalized := strings.ReplaceAll(name, `\`, `/`)
 	if idx := strings.Index(normalized, ghaWorkflowPrefix); idx >= 0 {
@@ -842,6 +867,9 @@ func sanitizeFilename(name string) string {
 			return suffix
 		}
 	}
+	if kept, ok := instructionLocation(normalized); ok {
+		return kept
+	}
 	return sanitizeBasename(name)
 }
 
@@ -856,6 +884,14 @@ func sanitizeBasename(name string) string {
 	}
 	if preservedDotfiles[strings.ToLower(name)] {
 		return strings.ToLower(name)
+	}
+	if lower := strings.ToLower(name); strings.HasPrefix(lower, rooModeRulesPrefix) {
+		if mode := safeFilenameChars.ReplaceAllString(lower[len(rooModeRulesPrefix):], ""); mode != "" {
+			if len(mode) > 54 {
+				mode = mode[:54]
+			}
+			return rooModeRulesPrefix + mode
+		}
 	}
 	name = strings.TrimLeft(name, ".")
 	name = safeFilenameChars.ReplaceAllString(name, "")
