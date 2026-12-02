@@ -185,9 +185,14 @@ func discoverMCPTool() *mcp.Tool {
 		Description: "Discover MCP server configurations on the local machine by reading known " +
 			"MCP client config files (Claude Desktop, Cursor, VS Code, Windsurf, and others). " +
 			"Returns a redacted inventory of clients and server counts, not server definitions " +
-			"or a security assessment. Commands, arguments, environment keys and values, server " +
-			"names, and local paths are withheld. Discovery is best-effort; missing or unreadable " +
-			"configs may be skipped. Never executes commands or connects to servers. This " +
+			"or a security assessment. Per server it reports whether a command is present, the " +
+			"argument, environment and header counts, the transport (stdio, sse, http, " +
+			"streamable-http, remote, or other) and whether a URL is set. Commands, arguments, " +
+			"URLs, header and environment keys and values, server names, and local paths are " +
+			"withheld. Each config reports how many entries were not in the expected shape " +
+			"(warning_count), and configs that exist but could not be read are listed under " +
+			"unreadable: their servers are unknown. Discovery is best-effort; missing or " +
+			"unsupported configs are not listed. Never executes commands or connects to servers. This " +
 			"inventory cannot be used as input to check_mcp_config; that tool needs original JSON.",
 		InputSchema: map[string]any{
 			"type":       "object",
@@ -459,7 +464,10 @@ func handleDiscoverMCP(debug bool) mcp.ToolHandler {
 				result.TotalServers(), result.TotalClients())
 		}
 
-		out, err := json.MarshalIndent(discoveryInventory(result), "", "  ")
+		// The inventory projects only counts and closed values, so no
+		// configuration string can reach it; projecting from the redacted
+		// copy keeps that true if a field is ever passed through.
+		out, err := json.MarshalIndent(discoveryInventory(result.Redacted()), "", "  ")
 		if err != nil {
 			return newToolResultError("failed to format discovery results"), nil
 		}
