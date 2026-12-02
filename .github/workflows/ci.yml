@@ -10,17 +10,22 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # Build with the Go release the published binaries and the Docker
+      # image use. go.mod keeps `go 1.26.0` as the minimum for source
+      # builds; read from go-version-file it would select exactly 1.26.0.
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: "1.27.4"
 
       - name: Build
         run: go build -o aguara-mcp .
 
+      # golangci-lint must be built with a Go release at least as new as
+      # the one installed above; v2.15.0 is built with Go 1.27.
       - name: Lint
         uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
-          version: "v2.10.1"
+          version: "v2.15.0"
 
       - name: Test (unit only)
         run: go test -race -count=1 ./...

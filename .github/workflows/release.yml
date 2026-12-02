@@ -27,9 +27,14 @@ jobs:
         with:
           fetch-depth: 0
 
+      # Release binaries are built with Go 1.27.4, the release the Docker
+      # builder image (Dockerfile) and CI use. An exact version, not a
+      # minor such as "1.27": setup-go takes a matching Go from the
+      # runner's tool cache before downloading, which could be an older
+      # patch release. go.mod keeps `go 1.26.0` as the source minimum.
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: "1.27.4"
           cache: true
           cache-dependency-path: go.sum
 
