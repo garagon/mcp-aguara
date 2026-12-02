@@ -3,7 +3,7 @@ module github.com/garagon/mcp-aguara
 go 1.26.0
 
 require (
-	github.com/garagon/aguara v0.29.0
+	github.com/garagon/aguara v0.30.0
 	github.com/modelcontextprotocol/go-sdk v1.4.0
 )
 
