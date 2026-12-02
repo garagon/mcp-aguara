@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"regexp"
@@ -41,6 +42,18 @@ func prop(typ, desc string) map[string]any {
 	return map[string]any{"type": typ, "description": desc}
 }
 
+// Argument descriptions shared by scan_content and check_mcp_config.
+const (
+	scanProfileDesc = "Verdict profile: strict (default; HIGH or CRITICAL findings block), content-aware, " +
+		"or minimal (both flag HIGH or CRITICAL findings instead of blocking, so nothing blocks). " +
+		"No profile returns clean while a HIGH or CRITICAL finding remains, and findings are " +
+		"reported under every profile. False-positive reduction for known tools comes from tool_name."
+	minSeverityDesc   = "Minimum severity to report: INFO, LOW, MEDIUM, HIGH, or CRITICAL"
+	disabledRulesDesc = "List of rule IDs to disable (e.g., [\"PROMPT_INJECTION_001\"]). IDs are " +
+		"case-insensitive. An ID that is not in the catalog fails the call with an error that lists " +
+		"it; use list_rules to look up valid IDs."
+)
+
 func scanContentTool() *mcp.Tool {
 	return &mcp.Tool{
 		Name: "scan_content",
@@ -53,20 +66,25 @@ func scanContentTool() *mcp.Tool {
 			"install-trust policy when filename is `.npmrc` or `package.json`, and pnpm " +
 			"policy when filename is `pnpm-workspace.yaml`. Detects prompt injection (pattern + " +
 			"NLP), credential leaks, data exfiltration, command execution, supply-chain patterns, " +
-			"MCP attacks, package metadata risks, JavaScript / Python / Rust install-time payload " +
-			"shapes, GitHub Actions trust chains, risky agent host configuration, weakened npm / " +
-			"pnpm supply-chain settings, and Unicode / encoding evasion. Findings are categorized by " +
-			"severity with remediation hints. Sensitive matches are redacted before output. " +
-			"Supports context-aware false-positive reduction via tool_name.",
+			"MCP attacks, package metadata risks, JavaScript / TypeScript / Python / Rust install-time " +
+			"payload shapes, GitHub Actions trust chains, risky agent host configuration, weakened npm / " +
+			"pnpm supply-chain settings, and Unicode / encoding evasion, including encoded payloads " +
+			"matched with the rules of the file they are in. Findings are categorized by " +
+			"severity with remediation hints; rules merged into a finding on the same line are listed " +
+			"in also_matched. Sensitive matches are redacted before output. " +
+			"Supports context-aware false-positive reduction via tool_name. A scan that could not " +
+			"evaluate everything (an analyzer input budget exceeded, or the time limit reached) is " +
+			"returned as an error result with complete=false, the failed operations, and the findings " +
+			"from what was evaluated: it is never a pass.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"content":        prop("string", "The text content to scan (e.g., skill description, README, tool definition)"),
 				"filename":       prop("string", "Filename hint for the content (affects rule matching). Default: skill.md"),
 				"tool_name":      prop("string", "Tool that generated the content (e.g., Bash, Edit, WebFetch). Enables context-aware false-positive reduction"),
-				"scan_profile":   prop("string", "Scan profile: strict (default, all rules), content-aware (reduced FP for known tools), or minimal (flag-only mode)"),
-				"min_severity":   prop("string", "Minimum severity to report: INFO, LOW, MEDIUM, HIGH, or CRITICAL"),
-				"disabled_rules": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "List of rule IDs to disable (e.g., [\"PROMPT_INJECTION_001\"])"},
+				"scan_profile":   prop("string", scanProfileDesc),
+				"min_severity":   prop("string", minSeverityDesc),
+				"disabled_rules": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": disabledRulesDesc},
 			},
 			"required": []string{"content"},
 		},
@@ -86,14 +104,15 @@ func checkMCPConfigTool() *mcp.Tool {
 			"exposure in `env`, unsafe argument injection, and tool-poisoning patterns. Use on " +
 			"any MCP server config block (`mcpServers` entries from Claude Desktop, Cursor, VS " +
 			"Code, etc.) before installing or enabling it. Sensitive matches are redacted in " +
-			"the response.",
+			"the response. Returns the same result shape as scan_content, including the " +
+			"complete=false error result for a check that could not evaluate everything.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
 				"config":         prop("string", "The MCP configuration as a JSON string"),
-				"scan_profile":   prop("string", "Scan profile: strict (default, all rules), content-aware (reduced FP for known tools), or minimal (flag-only mode)"),
-				"min_severity":   prop("string", "Minimum severity to report: INFO, LOW, MEDIUM, HIGH, or CRITICAL"),
-				"disabled_rules": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "List of rule IDs to disable (e.g., [\"PROMPT_INJECTION_001\"])"},
+				"scan_profile":   prop("string", scanProfileDesc),
+				"min_severity":   prop("string", minSeverityDesc),
+				"disabled_rules": map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": disabledRulesDesc},
 			},
 			"required": []string{"config"},
 		},
@@ -137,7 +156,7 @@ func explainRuleTool() *mcp.Tool {
 			"npm-policy, pnpm-policy, agent-policy, skill-policy, skill-chain, script-risk, " +
 			"mcp-capability, kube-policy, NLP, toxic-flow, and rug-pull (returns severity, " +
 			"category, analyzer name, description, and remediation; analyzer rules have no " +
-			"inline patterns or examples).",
+			"inline patterns or examples). Rules with a CWE mapping list it in `cwe`.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -305,7 +324,7 @@ func handleScanContent(debug bool) mcp.ToolHandler {
 			if debug {
 				fmt.Fprintf(os.Stderr, "[DEBUG] scan_content error: %v\n", err)
 			}
-			return newToolResultError("scan failed"), nil
+			return scanErrorResult(err), nil
 		}
 
 		if debug {
@@ -353,7 +372,7 @@ func handleCheckMCPConfig(debug bool) mcp.ToolHandler {
 			if debug {
 				fmt.Fprintf(os.Stderr, "[DEBUG] check_mcp_config error: %v\n", err)
 			}
-			return newToolResultError("scan failed"), nil
+			return scanErrorResult(err), nil
 		}
 
 		if debug {
@@ -373,7 +392,10 @@ func handleListRules() mcp.ToolHandler {
 			opts = append(opts, aguara.WithCategory(category))
 		}
 
-		rules := aguara.ListRules(opts...)
+		rules, err := aguara.ListRulesE(opts...)
+		if err != nil {
+			return newToolResultError("failed to load the rule catalog"), nil
+		}
 
 		out, err := json.MarshalIndent(rules, "", "  ")
 		if err != nil {
@@ -396,7 +418,10 @@ func handleExplainRule() mcp.ToolHandler {
 
 		detail, err := aguara.ExplainRule(ruleID)
 		if err != nil {
-			return newToolResultError(fmt.Sprintf("rule %s not found", ruleID)), nil
+			if errors.Is(err, aguara.ErrRuleNotFound) {
+				return newToolResultError(fmt.Sprintf("rule %s not found", ruleID)), nil
+			}
+			return newToolResultError("failed to load the rule catalog"), nil
 		}
 
 		out, err := json.MarshalIndent(detail, "", "  ")
@@ -436,38 +461,151 @@ func handleDiscoverMCP(debug bool) mcp.ToolHandler {
 	}
 }
 
+// --- Error results ---
+
+// maxConfigProblemsListed bounds the problems an invalid-options error
+// lists; the count of the rest is still given.
+const maxConfigProblemsListed = 20
+
+// scanErrorResult maps a scan error to a tool result. An incomplete scan
+// is reported with the findings from what was evaluated and complete=false,
+// flagged as an error so no client can read it as a pass. Invalid options
+// list each problem. Any other error stays generic: error text from the
+// engine is not echoed because it can carry details of the input.
+func scanErrorResult(err error) *mcp.CallToolResult {
+	var incomplete *aguara.IncompleteError
+	if errors.As(err, &incomplete) && incomplete.Result != nil {
+		partial := *incomplete.Result
+		partial.Incomplete = true
+		if len(partial.Errors) == 0 {
+			partial.Errors = incomplete.Failures
+		}
+		return &mcp.CallToolResult{
+			IsError: true,
+			Content: []mcp.Content{&mcp.TextContent{Text: formatScanResult(&partial)}},
+		}
+	}
+	var configErr *aguara.ConfigError
+	if errors.As(err, &configErr) {
+		return newToolResultError(formatConfigError(configErr))
+	}
+	if errors.Is(err, aguara.ErrIncompleteScan) {
+		return newToolResultError("scan incomplete, not a pass: the content could not be fully evaluated and no findings are available; do not treat it as clean")
+	}
+	return newToolResultError("scan failed")
+}
+
+// formatConfigError lists the problems in the caller's scan options. The
+// only rule configuration this server passes is disabled_rules, so the
+// engine's option name is translated to that argument.
+func formatConfigError(configErr *aguara.ConfigError) string {
+	var b strings.Builder
+	n := len(configErr.Problems)
+	switch n {
+	case 0:
+		b.WriteString("invalid scan options; the scan did not run")
+	case 1:
+		b.WriteString("invalid scan options; the scan did not run (1 problem):")
+	default:
+		fmt.Fprintf(&b, "invalid scan options; the scan did not run (%d problems):", n)
+	}
+	for i, p := range configErr.Problems {
+		if i == maxConfigProblemsListed {
+			fmt.Fprintf(&b, "\n- and %d more", n-i)
+			break
+		}
+		fmt.Fprintf(&b, "\n- %s: %s (%s)", configOptionName(p.Source), boundText(p.Message, 200), p.Kind)
+	}
+	b.WriteString("\nRule IDs are case-insensitive; use list_rules to look up valid IDs.")
+	return b.String()
+}
+
+func configOptionName(source string) string {
+	if source == "WithDisabledRules" {
+		return "disabled_rules"
+	}
+	return "options"
+}
+
+func boundText(s string, limit int) string {
+	if len(s) > limit {
+		return s[:limit] + "..."
+	}
+	return s
+}
+
 // --- Formatting helpers ---
 
-// formatScanResult produces a structured JSON response for scan results.
+type mergedFindingOut struct {
+	RuleID   string `json:"rule_id"`
+	Severity string `json:"severity"`
+	Category string `json:"category"`
+}
+
+type findingOut struct {
+	Severity    string  `json:"severity"`
+	RuleID      string  `json:"rule_id"`
+	Category    string  `json:"category"`
+	RuleName    string  `json:"rule_name"`
+	Description string  `json:"description"`
+	Remediation string  `json:"remediation,omitempty"`
+	Line        int     `json:"line"`
+	Column      int     `json:"column,omitempty"`
+	MatchedText string  `json:"matched_text"`
+	InCodeBlock bool    `json:"in_code_block"`
+	Score       float64 `json:"score"`
+	Confidence  float64 `json:"confidence,omitempty"`
+	Analyzer    string  `json:"analyzer,omitempty"`
+	// AlsoMatched lists the rules deduplication merged into this finding
+	// on the same line, by rule ID, severity and category only.
+	AlsoMatched []mergedFindingOut `json:"also_matched,omitempty"`
+}
+
+// scanFailureOut is one operation an incomplete scan could not complete.
+// Path is the sanitized filename the content was scanned as; it is empty
+// for a cancellation that is not tied to the content.
+type scanFailureOut struct {
+	Path     string `json:"path"`
+	Stage    string `json:"stage"`
+	Analyzer string `json:"analyzer,omitempty"`
+	Reason   string `json:"reason"`
+}
+
+type skippedOut struct {
+	Path     string `json:"path"`
+	Kind     string `json:"kind"`
+	Resolves string `json:"resolves,omitempty"`
+}
+
+type statsOut struct {
+	FilesScanned int `json:"files_scanned"`
+	RulesLoaded  int `json:"rules_loaded"`
+}
+
+type scanResponse struct {
+	Summary string `json:"summary"`
+	Verdict string `json:"verdict"`
+	// Complete is false when the scan could not evaluate everything; such
+	// a response is an error result and is never a pass.
+	Complete bool         `json:"complete"`
+	Findings []findingOut `json:"findings"`
+	// Errors lists the failed operations (at most 100);
+	// FailedOperations counts all of them.
+	Errors           []scanFailureOut `json:"errors"`
+	FailedOperations int              `json:"failed_operations"`
+	// Skipped lists entries the scan did not read. Inline content has
+	// none; the field keeps the engine's contract visible.
+	Skipped []skippedOut `json:"skipped"`
+	// Suppressed counts matches that were not reported on their own:
+	// merged into another finding on the same line, below min_severity,
+	// disabled, or exempted for tool_name.
+	Suppressed *aguara.SuppressionSummary `json:"suppressed,omitempty"`
+	Stats      statsOut                   `json:"stats"`
+}
+
+// formatScanResult produces a structured JSON response for scan results,
+// complete or partial (result.Incomplete, from an *aguara.IncompleteError).
 func formatScanResult(result *aguara.ScanResult) string {
-	type findingOut struct {
-		Severity    string  `json:"severity"`
-		RuleID      string  `json:"rule_id"`
-		Category    string  `json:"category"`
-		RuleName    string  `json:"rule_name"`
-		Description string  `json:"description"`
-		Remediation string  `json:"remediation,omitempty"`
-		Line        int     `json:"line"`
-		Column      int     `json:"column,omitempty"`
-		MatchedText string  `json:"matched_text"`
-		InCodeBlock bool    `json:"in_code_block"`
-		Score       float64 `json:"score"`
-		Confidence  float64 `json:"confidence,omitempty"`
-		Analyzer    string  `json:"analyzer,omitempty"`
-	}
-
-	type statsOut struct {
-		FilesScanned int `json:"files_scanned"`
-		RulesLoaded  int `json:"rules_loaded"`
-	}
-
-	type response struct {
-		Summary  string       `json:"summary"`
-		Verdict  string       `json:"verdict"`
-		Findings []findingOut `json:"findings"`
-		Stats    statsOut     `json:"stats"`
-	}
-
 	findings := make([]findingOut, 0, len(result.Findings))
 	counts := make(map[string]int)
 
@@ -487,6 +625,10 @@ func formatScanResult(result *aguara.ScanResult) string {
 		if matchedText != "" && (f.Sensitive || f.Category == "credential-leak") {
 			matchedText = redactedPlaceholder
 		}
+		var also []mergedFindingOut
+		for _, m := range f.AlsoMatched {
+			also = append(also, mergedFindingOut{RuleID: m.RuleID, Severity: m.Severity.String(), Category: m.Category})
+		}
 		findings = append(findings, findingOut{
 			Severity:    sevName,
 			RuleID:      f.RuleID,
@@ -501,13 +643,55 @@ func formatScanResult(result *aguara.ScanResult) string {
 			Score:       f.Score,
 			Confidence:  f.Confidence,
 			Analyzer:    f.Analyzer,
+			AlsoMatched: also,
 		})
 	}
 
-	resp := response{
-		Summary:  formatSummary(len(result.Findings), counts),
-		Verdict:  result.Verdict.String(),
-		Findings: findings,
+	failures := make([]scanFailureOut, 0, len(result.Errors))
+	for _, e := range result.Errors {
+		failures = append(failures, scanFailureOut{Path: e.Path, Stage: e.Stage, Analyzer: e.Analyzer, Reason: e.Reason})
+	}
+	failed := result.FailedOperations
+	if failed < len(failures) {
+		failed = len(failures)
+	}
+	complete := !result.Incomplete && failed == 0
+
+	skipped := make([]skippedOut, 0, len(result.Skipped))
+	hidden := 0
+	for _, s := range result.Skipped {
+		skipped = append(skipped, skippedOut{Path: s.Path, Kind: s.Kind, Resolves: s.Resolves})
+		if s.HidesContent() {
+			hidden++
+		}
+	}
+
+	summary := formatSummary(len(result.Findings), counts)
+	switch {
+	case !complete:
+		summary = formatIncompleteSummary(result.Errors, failed, len(result.Findings), counts)
+	case result.FilesScanned == 0:
+		summary = "Nothing was scanned; this is not a clean result."
+	case hidden > 0:
+		summary += fmt.Sprintf(" Skipped entries were not evaluated (%d); this is not a clean result for them.", hidden)
+	}
+
+	verdict := result.Verdict
+	if !complete && verdict == aguara.VerdictClean {
+		// The engine never reports clean for a partial result; keep that
+		// true here whatever produced the result.
+		verdict = aguara.VerdictFlag
+	}
+
+	resp := scanResponse{
+		Summary:          summary,
+		Verdict:          verdict.String(),
+		Complete:         complete,
+		Findings:         findings,
+		Errors:           failures,
+		FailedOperations: failed,
+		Skipped:          skipped,
+		Suppressed:       result.Suppressed,
 		Stats: statsOut{
 			FilesScanned: result.FilesScanned,
 			RulesLoaded:  result.RulesLoaded,
@@ -516,6 +700,49 @@ func formatScanResult(result *aguara.ScanResult) string {
 
 	out, _ := json.MarshalIndent(resp, "", "  ")
 	return string(out)
+}
+
+// formatIncompleteSummary states first that the scan is incomplete and is
+// not a pass, then what failed and what the evaluated part found. It names
+// analyzers and reasons from the engine's fixed vocabulary, never the
+// content or its file name.
+func formatIncompleteSummary(failures []aguara.ScanFailure, failed, total int, counts map[string]int) string {
+	var b strings.Builder
+	b.WriteString("Scan incomplete, not a pass: ")
+	if len(failures) > 0 {
+		b.WriteString(describeFailure(failures[0]))
+	} else {
+		b.WriteString("part of the content could not be evaluated")
+	}
+	if failed > 1 {
+		fmt.Fprintf(&b, " (and %d more failed operations)", failed-1)
+	}
+	b.WriteString(". Content that was not evaluated may hide threats. ")
+	if total == 0 {
+		b.WriteString("No issues found in the part that was evaluated.")
+	} else {
+		found := formatSummary(total, counts) // "Found N issues: ..."
+		fmt.Fprintf(&b, "In the part that was evaluated, %s%s.", strings.ToLower(found[:1]), found[1:])
+	}
+	return b.String()
+}
+
+func describeFailure(f aguara.ScanFailure) string {
+	switch f.Reason {
+	case aguara.FailureReasonCanceled:
+		return "the scan was canceled or reached its time limit"
+	case aguara.FailureReasonBudget:
+		if f.Analyzer != "" {
+			return fmt.Sprintf("the %s analyzer exceeded its input budget", f.Analyzer)
+		}
+		return "an input budget was exceeded"
+	case aguara.FailureReasonTooLarge:
+		return "the content is over the size limit"
+	}
+	if f.Analyzer != "" {
+		return fmt.Sprintf("the %s analyzer failed (%s)", f.Analyzer, f.Reason)
+	}
+	return fmt.Sprintf("the %s stage failed (%s)", f.Stage, f.Reason)
 }
 
 // formatSummary creates a human-readable summary like "Found 3 issues: 1 critical, 2 high".
