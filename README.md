@@ -10,21 +10,21 @@ The server runs locally over stdio. It does not execute the submitted code, cont
 
 ## Quick start
 
-This guide covers **v0.9.0**. Download the archive for your platform from [GitHub Releases](https://github.com/garagon/mcp-aguara/releases), extract it and put `aguara-mcp` on your `PATH`. Run `aguara-mcp --version` to check which binary your shell finds.
+This guide covers **v0.10.0**. Download the archive for your platform from [GitHub Releases](https://github.com/garagon/mcp-aguara/releases), extract it and put `aguara-mcp` on your `PATH`. Run `aguara-mcp --version` to check which binary your shell finds.
 
 **Using v0.8.0?** Avoid `discover_mcp` if your configurations contain secrets. That version returns raw server definitions. See [upgrading from v0.8.0](#upgrading-from-v080) before switching clients over.
 
 <details>
-<summary>Install v0.9.0 on macOS or Linux using the release script</summary>
+<summary>Install v0.10.0 on macOS or Linux using the release script</summary>
 
 Once the release is available, download the installer from the matching tag. Review it before running it. The script verifies the archive's SHA-256 checksum and installs to `~/.local/bin` by default.
 
 ```bash
-curl -fsSLo install-aguara-mcp.sh https://raw.githubusercontent.com/garagon/mcp-aguara/v0.9.0/install.sh
+curl -fsSLo install-aguara-mcp.sh https://raw.githubusercontent.com/garagon/mcp-aguara/v0.10.0/install.sh
 ```
 
 ```bash
-VERSION=v0.9.0 sh install-aguara-mcp.sh
+VERSION=v0.10.0 sh install-aguara-mcp.sh
 "$HOME/.local/bin/aguara-mcp" --version
 ```
 
@@ -68,6 +68,19 @@ With the default profile, the scan completes with `verdict: "flag"`. On line 2, 
 Change `allowed-tools: '*'` to `allowed-tools: 'Read'` and scan the example again. The verdict changes to `clean` because the skill no longer asks for every tool. That verdict covers only the submitted text.
 
 For a repository, use the [Aguara CLI](https://github.com/garagon/aguara). `aguara check .` checks resolved dependencies against known malicious releases. `aguara audit .` also scans project files. The MCP server checks one submission at a time.
+
+## Upgrading from v0.9.0
+
+Keep your existing stdio configuration. Clients using MCP `2025-06-18` or
+`2025-11-25` can still call the same five tools. Clients using
+[`2026-07-28`](https://modelcontextprotocol.io/specification/2026-07-28/changelog)
+can call `server/discover` to check which protocol versions and capabilities
+Aguara supports. This request does not read local configuration files.
+Only the `discover_mcp` tool reads them to build a redacted inventory.
+
+If you send large inputs, check the size of the encoded request. JSON escaping
+can push a file under 10 MiB past the 16 MiB message limit. The server then
+closes the connection without a scan result. Treat this as a failed request.
 
 ## Upgrading from v0.8.0
 
@@ -191,19 +204,14 @@ Agent                  Aguara MCP
 
 The [official MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk) handles stdio. The server calls the [Aguara Go library](https://github.com/garagon/aguara) in the same process. There is no separate CLI binary to install.
 
-**Building from source:** clients using MCP `2026-07-28` can use
-`server/discover` over stdio. Clients using `2025-06-18` or `2025-11-25`
-can keep their existing configuration. The server closes the connection
-if an incoming JSON-RPC message exceeds 16 MiB, including JSON escaping.
-
 ## Security
 
 See [SECURITY.md](SECURITY.md) for the vulnerability disclosure policy.
 
 - **Local analysis.** The server does not run submitted code or fetch external resources. Repository-wide dependency intelligence is not bundled in the MCP binary.
-- **Input limits.** Each scan accepts up to 10 MiB of content or configuration text. The default scan timeout is 30 seconds. Analyzer limits can be lower.
+- **Input limits.** Each scan accepts up to 10 MiB of content or configuration text. The [encoded request](#upgrading-from-v090) must fit within 16 MiB. The default scan timeout is 30 seconds. Analyzer limits can be lower.
 - **Redaction.** For findings marked sensitive or categorized as `credential-leak`, the server replaces `matched_text` with `[REDACTED]`. Review the rest of the report before sharing it.
-- **Release verification.** The release workflow signs the archive checksums with Cosign and generates SPDX SBOMs. The Docker workflow signs the image digest and attaches SBOMs and SLSA provenance. To verify published artifacts from a checkout, run `VERSION=v0.9.0 .github/scripts/verify-release.sh`.
+- **Release verification.** The release workflow signs the archive checksums with Cosign and generates SPDX SBOMs. The Docker workflow signs the image digest and attaches SBOMs and SLSA provenance. To verify published artifacts from a checkout, run `VERSION=v0.10.0 .github/scripts/verify-release.sh`.
 - **Engine version.** `go.mod` selects the Aguara version. `go.sum` records dependency checksums.
 
 ## Advanced
