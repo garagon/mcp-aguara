@@ -4,137 +4,99 @@ All notable changes to this project are documented here. Format follows [Keep a 
 
 ## [Unreleased]
 
-Planned for v0.9.0.
+## [0.9.0] - 2026-12-11
 
-Agents can discover local MCP configurations without receiving the credentials,
-commands or instructions stored in them. Scans also stop honoring suppression
-directives from the content being inspected, while preserving explicit options
-chosen by the caller. A scan that cannot evaluate everything now says so and
-returns what it found, and the embedded engine is Aguara v0.30.0.
+You can now ask your agent which clients have MCP servers configured without
+putting launch commands, URLs or credentials in the conversation. If a scan
+stops early, the client can show what Aguara found and which checks failed.
 
-**Upgrade notes:**
+### Upgrading from v0.8.0
 
-- `discover_mcp` now returns a redacted inventory, not server definitions.
-  Callers that forwarded its output to `check_mcp_config` must supply the
-  original configuration JSON instead. An inventory is not a security verdict.
-- A scan that cannot evaluate everything (an analyzer input budget exceeded,
-  or the 30-second limit reached) is an error result with `complete: false`,
-  the failed operations and the findings from the part that was evaluated.
-  Before, it was the error text "scan failed" with no findings. Treat it as a
-  failed check, never as a pass.
-- A rule ID in `disabled_rules` that is not in the catalog fails the call with
-  an error that lists it. Before, it was ignored and the scan ran. IDs are
-  case-insensitive.
-- `content-aware` and `minimal` return `flag` for HIGH and CRITICAL findings.
-  Before, they returned `clean` for every finding, CRITICAL ones included.
-- The same content can get different findings: base64 or other encoded text
-  is matched with the rules of its file and can add findings such as a
-  CRITICAL `PROMPT_INJECTION_001`; fenced commands in skills (including
-  content scanned with the default `skill.md` filename) and agent instruction
-  files keep their severity, so a fenced `curl ... | bash` is CRITICAL
-  instead of HIGH; TypeScript files get the JavaScript risk checks; and
-  several rules matching one line are reported as one finding with the others
-  in `also_matched`, so the reported rule ID can change (for example
-  `EXTDL_013` with `SUPPLY_003` in `also_matched`). Clients that look for a
-  rule ID should also read `also_matched`.
-- `copilot-instructions.md` is an instruction file only under `.github/`.
-  Pass the path (`.github/copilot-instructions.md`) as `filename`.
+- **Separate discovery from inspection.** `discover_mcp` returns a redacted
+  inventory marked `scan_status: "not_scanned"`. If you used to forward its
+  output to `check_mcp_config`, pass the original configuration JSON instead,
+  only through a client you trust with its contents. The tool rejects inventories.
+- **Check for errors before reading the verdict.** An incomplete scan returns
+  an MCP tool error. When partial results are available, the report includes
+  `complete: false`, the findings so far and the operations that failed.
+  Do not let an empty findings list turn a failed check into an approval.
+- **Review automated decisions.** The `content-aware` and `minimal` profiles now
+  return `flag` instead of `clean` when HIGH or CRITICAL findings remain.
+  The default `strict` profile returns `block` for those findings.
+- **Check rule filters.** An unknown ID in `disabled_rules` stops the scan
+  with an error. IDs remain case-insensitive. If you filter results by ID,
+  also read `also_matched`: several matches on one line can share a finding.
+- **Pass the repository-relative filename.** For example, use
+  `.github/copilot-instructions.md` rather than `copilot-instructions.md`
+  so the scanner recognizes the file as agent instructions.
 
 ### Security
 
+- `discover_mcp` withholds server names, paths, commands, arguments, URLs,
+  header and environment keys and values, including in discovery debug logs.
+  The response uses temporary IDs and reports transports, counts and whether
+  a command or URL is configured. Check `warning_count` and `unreadable`
+  before relying on the inventory. An empty result does not establish that
+  no servers are configured.
+- A file under review can no longer hide its own findings with inline Aguara
+  ignore directives. The caller can still disable specific rules.
 - The stdio server now distinguishes JSON field names that differ by a null
   character. An unrelated field can no longer replace the requested method
   during decoding ([GO-2026-4770](https://pkg.go.dev/vuln/GO-2026-4770)).
-  This updates the MCP Go SDK to v1.4.1 and segmentio/encoding to v0.5.4.
+  The server uses the MCP Go SDK v1.4.1 and segmentio/encoding v0.5.4.
 
-- `discover_mcp` no longer returns raw local server definitions. Its redacted
-  inventory withholds commands, arguments, environment keys and values, server
-  names and paths, including from discovery debug logs. Counts and response-local
-  IDs remain available. Discovery is explicitly marked as not scanned and remains
-  best-effort; an empty inventory is not a security verdict.
-- `check_mcp_config` rejects redacted discovery inventories instead of treating
-  them as original configurations. This is an intentional response-contract
-  change: callers must supply original configuration JSON for inspection.
-- Submitted content cannot suppress its own findings through inline Aguara ignore
-  directives. Explicit caller-owned rule disables remain supported.
-- An incomplete scan is never reported as a pass. When an analyzer exceeds its
-  input budget or the scan reaches its time limit, `scan_content` and
-  `check_mcp_config` return an error result whose summary starts with "Scan
-  incomplete, not a pass", whose verdict is never `clean`, and which keeps the
-  findings of the analyzers that completed. Before, padding content past one
-  analyzer's budget discarded every finding.
-- The `content-aware` and `minimal` profiles no longer return `clean` while a
-  HIGH or CRITICAL finding remains; they return `flag`.
+### Detection changes
 
-### Added
+The server now embeds [Aguara v0.30.0](https://github.com/garagon/aguara/releases/tag/v0.30.0),
+up from v0.27.0. The catalog grows from 250 to 259 detections (191 pattern
+rules and 68 analyzer rules). `stats.rules_loaded` counts compiled pattern
+rules, not the entire catalog. Each scan covers one submitted item.
+Repository-wide dependency checks and the threat intelligence snapshot
+remain in the Aguara CLI.
 
-- Scan results carry `complete`, `errors` (each with `path`, `stage`,
-  `analyzer` and `reason`), `failed_operations`, `skipped` and `suppressed`
-  (matches merged into another finding, below `min_severity`, disabled or
-  exempted for `tool_name`). Findings list the rules merged into them on the
-  same line in `also_matched`, with rule ID, severity and category only. The
-  fields are additive; existing fields keep their names and values.
-- `discover_mcp` reports per server the transport (`stdio`, `sse`, `http`,
-  `streamable-http`, `remote` or `other`), whether a URL is set and the header
-  count, per configuration a `warning_count` for entries that were not in the
-  expected shape, and the configurations that exist but could not be read
-  under `unreadable`, with a `reason`. A settings file with comments is listed
-  with one warning instead of being left out. Server names, URLs, header names
-  and values, and warning texts stay withheld.
-- `scan_content` keeps the path of agent instruction files that Aguara
-  v0.30.0 recognizes by directory, such as `.github/copilot-instructions.md`,
-  `.github/instructions/*.instructions.md`, `.github/prompts/*.prompt.md`,
-  `.cursor/rules/*.md`, `.claude/commands/*.md` and `.kiro/steering/*.md`, and
-  the instruction files `.rules`, `.roorules`, `.roorules-<mode>` and
-  `.goosehints`. Other files in those directories still lose their directory.
-- `explain_rule` returns the CWE identifiers of rules that have them in `cwe`
-  (for example CWE-798 for hard-coded credentials).
+- **Skills and agent instructions.** Aguara flags skills that request every
+  tool. Commands in fenced code blocks retain their full severity in skills
+  and instruction files. The same download-and-run command can now be
+  CRITICAL in `SKILL.md` and HIGH in `README.md`. The default filename,
+  `skill.md`, selects skill checks.
+- **File context.** Decoded text is checked against the rules for its file.
+  TypeScript gets the JavaScript risk checks. `scan_content` preserves
+  recognized instruction paths such as `.github/instructions/*.instructions.md`,
+  `.github/prompts/*.prompt.md`, `.cursor/rules/*.md`, `.claude/commands/*.md`
+  and `.kiro/steering/*.md`. It also recognizes `.rules`, `.roorules`,
+  `.roorules-<mode>` and `.goosehints`.
+- **Permissions.** `MCP_009` distinguishes capability grants from drops and
+  denials. In supported Kubernetes workloads submitted as YAML or JSON,
+  adding `SETUID` or `SETGID` produces a LOW `K8S_IDENTITY_CAPABILITIES_001`
+  finding instead of HIGH `SUPPLY_007`. On its own this changes the strict
+  verdict from `block` to `flag`. Using the default `skill.md` filename
+  still produces `SUPPLY_007` for that input.
+- **Scripts.** `SC-EX-007` again detects direct writes to cron files from
+  Python. It now reports `script-risk` as its analyzer, and `MCP_009` reports
+  `mcp-capability`. Both retain their IDs and severities.
 
-### Changed
+### Tool responses
 
-- Aguara core v0.27.0 -> v0.30.0. The server embeds the tagged Aguara v0.30.0
-  release. Through v0.29.0 it gains the capability grant/drop corrections and
-  the restored `SC-EX-007` detection of direct Python cron writes; v0.30.0
-  adds partial results for incomplete scans, matching of decoded content with
-  the rules of its file, full severity for fenced commands in skills and
-  instruction files, JavaScript risk checks on TypeScript, instruction files
-  recognized by directory, more precise pattern scoping, deterministic finding
-  order and redaction of discovered client configurations. The catalog grows
-  from 250 to 259 detections (191 pattern rules and 68 analyzer-emitted), with
-  CWE mappings on a first set of rules; catalog availability does not imply
-  activation in single-content scans. `stats.rules_loaded` counts compiled
-  pattern rules and now reports 191.
-- Unknown rule IDs in `disabled_rules` fail the call with an error that lists
-  each one and its problem kind (at most 20, with a count of the rest), so a
-  mistyped ID can no longer leave a rule enabled without notice.
-- The `scan_profile` descriptions say what each profile does to the verdict.
-  False-positive reduction for known tools comes from `tool_name`, not from
-  the profile.
-- `list_rules` and `explain_rule` report a rule catalog that fails to load as
-  an error instead of an empty list or "not found".
-- Findings can carry the analyzer values `script-risk`, `skill-policy`,
-  `mcp-capability` and `kube-policy` and the category `container-security`.
-  `SC-EX-007` and `MCP_009` keep their IDs and severities but are now reported
-  by `script-risk` and `mcp-capability` instead of `pattern`. When a Kubernetes
-  manifest is scanned with a `.yaml`, `.yml` or `.json` filename, an explicit
-  `SETUID` or `SETGID` capability request is reported as LOW
-  `K8S_IDENTITY_CAPABILITIES_001` instead of HIGH `SUPPLY_007`, so on its own it
-  yields a `flag` verdict rather than `block`; other filenames, including the
-  `skill.md` default, keep the HIGH `SUPPLY_007` finding. Clients that filter
-  findings by analyzer or category should accept the new values.
-- `list_rules` and `explain_rule` cover the skill-policy, skill-chain,
-  script-risk, mcp-capability and kube-policy analyzers, and the `explain_rule`
-  description names them.
-- The threat-intel snapshot refreshed in Aguara v0.29.0 and v0.30.0 is not
-  linked into the MCP binary; repository-wide dependency checks remain in the
-  Aguara CLI.
-- CI, release binaries and the Docker builder now use Go 1.27.5. The minimum
-  Go version for source builds remains 1.26, and the runtime image is unchanged.
+- `scan_content` and `check_mcp_config` report `complete`, `errors`,
+  `failed_operations` and `skipped`. A partial report identifies what failed
+  by `path`, `stage`, `analyzer` and `reason`. Its verdict is never `clean`.
+  When present, `suppressed` counts matches merged or filtered out, and
+  `also_matched` lists the ID, severity and category of merged rules.
+- Clients filtering by analyzer or category should accept `script-risk`,
+  `skill-policy`, `mcp-capability`, `kube-policy` and the `container-security`
+  category. The catalog also lists `skill-chain`, which needs a bundle and
+  does not run on individual submissions.
+- `explain_rule` accepts hyphenated IDs such as `SC-EX-007` and returns
+  `cwe` where a mapping exists. Both `list_rules` and `explain_rule` now
+  report a catalog load failure as an error.
+- Invalid rule options identify up to 20 problems and count the rest.
+  Use `tool_name` for tool-specific filtering and `scan_profile` to choose
+  how findings affect the verdict.
 
-### Fixed
+### Builds
 
-- `explain_rule` accepts catalog IDs containing hyphens, including `SC-EX-007`,
-  while retaining the existing length limit and rejection of paths and shell syntax.
+CI, release archives and the Docker builder use Go 1.27.5. Building from
+source still requires Go 1.26 or later. The runtime image is unchanged.
 
 ## [0.8.0] - 2026-07-01
 
