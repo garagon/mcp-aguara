@@ -4,14 +4,20 @@ All notable changes to this project are documented here. Format follows [Keep a 
 
 ## [Unreleased]
 
+## [0.10.0] - 2026-12-12
+
+MCP clients using `2026-07-28` can now ask Aguara which protocol versions
+and capabilities it supports before calling a tool. This works over stdio
+with the same command and five tools as v0.9.0.
+
 ### Changed
 
-- Clients using MCP `2026-07-28` can discover and call all five tools over
-  stdio. Clients using `2025-06-18` and `2025-11-25` keep the same tools and
-  scan results. Unknown methods now return JSON-RPC error `-32601` instead of `0`.
-- The MCP Go SDK v1.9.1 limits incoming stdio messages to 16 MiB, including
-  JSON escaping. The 10 MiB limit on scan content is unchanged. A message
-  that exceeds the transport limit ends the connection before any scan runs.
+- Clients using `2025-06-18` and `2025-11-25` can keep their existing
+  configuration. Unknown methods now return JSON-RPC error `-32601`
+  (method not found) instead of `0`.
+- The MCP Go SDK v1.9.1 limits each incoming stdio message to 16 MiB,
+  including JSON escaping. The 10 MiB limit on scan content is unchanged.
+  If the message is too large, the connection closes before the scan starts.
 
 ## [0.9.0] - 2026-12-11
 
