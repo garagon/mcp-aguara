@@ -4,7 +4,7 @@ All notable changes to this project are documented here. Format follows [Keep a 
 
 ## [Unreleased]
 
-## [0.9.0] - 2026-11-01
+Planned for v0.9.0.
 
 Agents can discover local MCP configurations without receiving the credentials,
 commands or instructions stored in them. Scans also stop honoring suppression
@@ -41,6 +41,11 @@ returns what it found, and the embedded engine is Aguara v0.30.0.
   Pass the path (`.github/copilot-instructions.md`) as `filename`.
 
 ### Security
+
+- The stdio server now distinguishes JSON field names that differ by a null
+  character. An unrelated field can no longer replace the requested method
+  during decoding ([GO-2026-4770](https://pkg.go.dev/vuln/GO-2026-4770)).
+  This updates the MCP Go SDK to v1.4.1 and segmentio/encoding to v0.5.4.
 
 - `discover_mcp` no longer returns raw local server definitions. Its redacted
   inventory withholds commands, arguments, environment keys and values, server
@@ -123,10 +128,8 @@ returns what it found, and the embedded engine is Aguara v0.30.0.
 - The threat-intel snapshot refreshed in Aguara v0.29.0 and v0.30.0 is not
   linked into the MCP binary; repository-wide dependency checks remain in the
   Aguara CLI.
-- Source builds require Go 1.26 or later, the same minimum as Aguara v0.30.0. CI
-  and release workflows read the requirement from `go.mod`; the Docker builder
-  uses the pinned golang 1.27.4 image that Aguara v0.30.0 builds with. The
-  runtime base image is unchanged.
+- CI, release binaries and the Docker builder now use Go 1.27.5. The minimum
+  Go version for source builds remains 1.26, and the runtime image is unchanged.
 
 ### Fixed
 
