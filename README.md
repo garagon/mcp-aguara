@@ -191,6 +191,11 @@ Agent                  Aguara MCP
 
 The [official MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk) handles stdio. The server calls the [Aguara Go library](https://github.com/garagon/aguara) in the same process. There is no separate CLI binary to install.
 
+**Building from source:** clients using MCP `2026-07-28` can use
+`server/discover` over stdio. Clients using `2025-06-18` or `2025-11-25`
+can keep their existing configuration. The server closes the connection
+if an incoming JSON-RPC message exceeds 16 MiB, including JSON escaping.
+
 ## Security
 
 See [SECURITY.md](SECURITY.md) for the vulnerability disclosure policy.
